@@ -517,7 +517,7 @@ class LevelUp:
 def main():
     pg.display.set_caption("こうかとんサバイバー")
     screen = pg.display.set_mode((WIDTH, HEIGHT))
-    bg_img = pg.image.load("fig/pg_bg.jpg")
+    bg_img = pg.image.load("fig/bg_city.png")  # 真上から見下ろした街の背景
     score = Score()
     life = Life(3)
     levelup = LevelUp()
