@@ -211,6 +211,75 @@ class Beam(pg.sprite.Sprite):
             self.kill()
 
 
+class BoundBall(pg.sprite.Sprite):
+    """
+    画面内を跳ね回りながら敵機や爆弾を攻撃する玉のクラス
+    レベルが上がるごとにサイズが大きくなる
+    """
+    def __init__(self, bird: Bird, level: int):
+        """
+        跳ね返り玉Surfaceを生成し，ランダムな方向に打ち出す
+        引数1 bird：玉を打ち出すこうかとん（玉の初期位置になる）
+        引数2 level：跳ね返り玉の強化段階
+        """
+        super().__init__()
+        self.level = level
+        self.image = None
+        self.rect = None
+        # 初期位置はこうかとんの座標
+        self.x, self.y = float(bird.rect.centerx), float(bird.rect.centery)
+        # ランダムな方向（斜め）に打ち出す
+        angle = random.uniform(0, 2 * math.pi)
+        self.speed = 7
+        self.vx = math.cos(angle) * self.speed
+        self.vy = math.sin(angle) * self.speed
+        self._make_image(level)
+
+    def _make_image(self, level: int):
+        """
+        レベルに応じたサイズの玉の画像を生成する
+        引数 level：跳ね返り玉の強化段階
+        """
+        self.level = level
+        rad = 10 + level * 8  # Lv.1で半径18, Lv.5で半径50
+        self.image = pg.Surface((2 * rad, 2 * rad))
+        pg.draw.circle(self.image, (255, 165, 0), (rad, rad), rad)  # オレンジ色
+        pg.draw.circle(self.image, (255, 255, 200), (rad, rad), rad // 2)  # 芯を明るくする
+        self.image.set_colorkey((0, 0, 0))
+        self.rect = self.image.get_rect(center=(round(self.x), round(self.y)))
+
+    def update(self, level: int):
+        """
+        玉を移動させ，画面端で跳ね返らせる。レベルが上がっていたらサイズ更新
+        引数 level：跳ね返り玉の強化段階
+        """
+        if level != self.level:
+            self._make_image(level)
+
+        self.x += self.vx
+        self.y += self.vy
+        self.rect.center = (round(self.x), round(self.y))
+
+        # 画面端での反射判定
+        if self.rect.left < 0:
+            self.rect.left = 0
+            self.x = float(self.rect.centerx)
+            self.vx = abs(self.vx)
+        elif self.rect.right > WIDTH:
+            self.rect.right = WIDTH
+            self.x = float(self.rect.centerx)
+            self.vx = -abs(self.vx)
+
+        if self.rect.top < 0:
+            self.rect.top = 0
+            self.y = float(self.rect.centery)
+            self.vy = abs(self.vy)
+        elif self.rect.bottom > HEIGHT:
+            self.rect.bottom = HEIGHT
+            self.y = float(self.rect.centery)
+            self.vy = -abs(self.vy)
+
+
 class Explosion(pg.sprite.Sprite):
     """
     爆発に関するクラス
@@ -395,7 +464,7 @@ class LevelUp:
     upgrade_info = [
         ("rapid", "連射強化", "ビームの連射速度が上がる"),
         ("multi", "ビーム追加", "一度に撃てるビームが増える"),
-        ("power", "ビーム強化", "ビームが大きく・強くなる"),
+        ("ball", "跳ね返り玉", "跳ね回る玉が出現・巨大化"),
         ("speed", "移動速度", "こうかとんの移動が速くなる"),
         ("life", "ライフ強化", "ライフが回復・増加する"),
         ("guard", "防御強化", "爆弾から身を守る"),
@@ -507,6 +576,7 @@ def main():
     bird = Bird(3, (WIDTH//2, HEIGHT//2))
     bombs = pg.sprite.Group()
     beams = pg.sprite.Group()
+    balls = pg.sprite.Group()
     exps = pg.sprite.Group()
     emys = pg.sprite.Group()
 
@@ -543,6 +613,11 @@ def main():
             for _ in range(num):
                 emys.add(Enemy())
 
+        # レベルが上がっていて，まだ玉が出ていなければ生成する
+        ball_lv = levelup.get_level("ball")
+        if ball_lv > 0 and len(balls) == 0:
+            balls.add(BoundBall(bird, ball_lv))
+
         set_enemy_targets(emys, bird)  # 敵機の目標位置（間合い or 包囲の円周上）を更新
         for emy in emys:
             if emy.state == "stop" and tmr%emy.interval == 0:
@@ -558,6 +633,16 @@ def main():
             exps.add(Explosion(bomb, 50))  # 爆発エフェクト
             score.value += 1  # 1点アップ
 
+        # 玉と敵機・爆弾の衝突判定（玉自体は消えないので dokill=False）
+        for emy in pg.sprite.groupcollide(emys, balls, True, False).keys():
+            exps.add(Explosion(emy, 100))
+            score.value += 10
+            bird.change_img(6, screen)
+
+        for bomb in pg.sprite.groupcollide(bombs, balls, True, False).keys():
+            exps.add(Explosion(bomb, 50))
+            score.value += 1
+
         for bomb in pg.sprite.spritecollide(bird, bombs, True):  # こうかとんと衝突した爆弾リスト
             exps.add(Explosion(bomb, 50))  # 爆発エフェクト
             life.num -= 1  # 残機を1減らす
@@ -572,6 +657,8 @@ def main():
         bird.update(key_lst, screen)
         beams.update()
         beams.draw(screen)
+        balls.update(ball_lv)
+        balls.draw(screen)
         emys.update()
         emys.draw(screen)
         bombs.update()
