@@ -186,27 +186,45 @@ class Beam(pg.sprite.Sprite):
     """
     ビームに関するクラス
     """
-    def __init__(self, bird: Bird):
+    spread_step = 10  # 拡散ビームの隣り合うビーム同士の角度[度]
+
+    def __init__(self, bird: Bird, angle0: float = 0):
         """
         ビーム画像Surfaceを生成する
-        引数 bird：ビームを放つこうかとん
+        引数1 bird：ビームを放つこうかとん
+        引数2 angle0：こうかとんの向きからずらす角度[度]（拡散用，デフォルト0）
         """
         super().__init__()
         self.vx, self.vy = bird.dire
-        angle = math.degrees(math.atan2(-self.vy, self.vx))
+        angle = math.degrees(math.atan2(-self.vy, self.vx)) + angle0
         self.image = pg.transform.rotozoom(pg.image.load("fig/beam.png"), angle, 0.5)
         self.vx = math.cos(math.radians(angle))
         self.vy = -math.sin(math.radians(angle))
         self.rect = self.image.get_rect()
         self.rect.centery = bird.rect.centery+bird.rect.height*self.vy
         self.rect.centerx = bird.rect.centerx+bird.rect.width*self.vx
+        self.x, self.y = float(self.rect.centerx), float(self.rect.centery)  # 小数の移動量を蓄積するための正確な座標
         self.speed = 10
+
+    @classmethod
+    def gen_spread(cls, bird: Bird, level: int) -> list["Beam"]:
+        """
+        こうかとんの向きを中心に，扇状に拡散するビームを生成する
+        強化段階が1上がるごとに左右に1本ずつ増える（0：1本，1：3本，…，5：11本）
+        引数1 bird：ビームを放つこうかとん
+        引数2 level：ビーム追加（multi）の強化段階
+        戻り値：Beamインスタンスのリスト
+        """
+        return [cls(bird, cls.spread_step*i) for i in range(-level, level+1)]
 
     def update(self):
         """
         ビームを速度ベクトルself.vx, self.vyに基づき移動させる
         """
-        self.rect.move_ip(self.speed*self.vx, self.speed*self.vy)
+        # Rectは整数しか扱えず拡散の角度がずれるため，小数の座標で移動させる
+        self.x += self.speed*self.vx
+        self.y += self.speed*self.vy
+        self.rect.center = round(self.x), round(self.y)
         if check_bound(self.rect) != (True, True):
             self.kill()
 
@@ -307,6 +325,32 @@ class Explosion(pg.sprite.Sprite):
         if self.life < 0:
             self.kill()
 
+
+class RandomAttack(pg.sprite.Sprite):
+    """
+    敵をランダムに攻撃するエフェクト（落雷・レーザー）に関するクラス
+    """
+    def __init__(self, target: "Enemy", life: int = 15):
+        """
+        画面上端からターゲットの敵に向かって伸びる攻撃エフェクトを生成する
+        引数1 target：攻撃対象のEnemyインスタンス
+        引数2 life：表示時間（フレーム数）
+        """
+        super().__init__()
+        self.image = pg.Surface((WIDTH, HEIGHT))
+        self.image.set_colorkey((0, 0, 0))
+        tx, ty = target.rect.center
+        # 画面上部から敵の中心へ黄色の太いビームと白い芯を描画
+        pg.draw.line(self.image, (255, 255, 0), (tx, 0), (tx, ty), 12)
+        pg.draw.line(self.image, (255, 255, 255), (tx, 0), (tx, ty), 4)
+        pg.draw.circle(self.image, (255, 200, 0), (tx, ty), 25)
+        self.rect = self.image.get_rect()
+        self.life = life
+
+    def update(self):
+        self.life -= 1
+        if self.life < 0:
+            self.kill()
 
 class Enemy(pg.sprite.Sprite):
     """
@@ -463,10 +507,11 @@ class LevelUp:
     # 強化の一覧（key, 表示名, 説明）：担当者が決まったら名前と説明を書き換えること
     upgrade_info = [
         ("rapid", "連射強化", "ビームの連射速度が上がる"),
-        ("multi", "ビーム追加", "一度に撃てるビームが増える"),
+        ("multi", "拡散ビーム", "ビームが扇状に広がる"),
         ("ball", "跳ね返り玉", "跳ね回る玉が出現・巨大化"),
+        ("power", "ビーム強化", "ビームが大きく・強くなる"),
         ("speed", "移動速度", "こうかとんの移動が速くなる"),
-        ("life", "ライフ強化", "ライフが回復・増加する"),
+        ("life", "ランダム攻撃", "10秒ごとに敵1体を攻撃する"),
         ("guard", "防御強化", "爆弾から身を守る"),
     ]
     choice_keys = [pg.K_1, pg.K_2, pg.K_3]  # 選択に使うキー
@@ -568,7 +613,7 @@ class LevelUp:
 def main():
     pg.display.set_caption("こうかとんサバイバー")
     screen = pg.display.set_mode((WIDTH, HEIGHT))
-    bg_img = pg.image.load("fig/pg_bg.jpg")
+    bg_img = pg.image.load("fig/bg_city.png")  # 真上から見下ろした街の背景
     score = Score()
     life = Life(3)
     levelup = LevelUp()
@@ -579,6 +624,7 @@ def main():
     balls = pg.sprite.Group()
     exps = pg.sprite.Group()
     emys = pg.sprite.Group()
+    rand_atks = pg.sprite.Group()
 
     tmr = 0
     spawn_timer = 0  # 次の敵機出現までの経過フレーム数
@@ -602,7 +648,7 @@ def main():
             if event.type == pg.QUIT:
                 return 0
             if event.type == pg.KEYDOWN and event.key == pg.K_SPACE:
-                beams.add(Beam(bird))
+                beams.add(Beam.gen_spread(bird, levelup.get_level("multi")))
         screen.blit(bg_img, [0, 0])
 
         # スコアに応じた間隔・数で，画面の端から敵機を出現させる
@@ -623,6 +669,13 @@ def main():
             if emy.state == "stop" and tmr%emy.interval == 0:
                 # 敵機が停止状態のとき，intervalに応じて弾幕攻撃
                 bombs.add(emy.gen_barrage(bird))
+        # ランダム攻撃（life）の強化段階が1以上のとき，500フレームごとに敵機1体を攻撃
+        if levelup.get_level("life") > 0 and tmr > 0 and tmr % 500 == 0 and len(emys) > 0:
+            target_emy = random.choice(emys.sprites())  
+            rand_atks.add(RandomAttack(target_emy))     
+            exps.add(Explosion(target_emy, 100))      
+            target_emy.kill()                           
+            score.value += 10                           
 
         for emy in pg.sprite.groupcollide(emys, beams, True, True).keys():  # ビームと衝突した敵機リスト
             exps.add(Explosion(emy, 100))  # 爆発エフェクト
@@ -665,6 +718,8 @@ def main():
         bombs.draw(screen)
         exps.update()
         exps.draw(screen)
+        rand_atks.update()       
+        rand_atks.draw(screen)   
         score.update(screen)
         life.update(screen)
         levelup.draw_status(screen, score.value)
