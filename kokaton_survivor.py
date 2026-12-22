@@ -8,6 +8,8 @@ import pygame as pg
 
 WIDTH = 1100  # ゲームウィンドウの幅
 HEIGHT = 650  # ゲームウィンドウの高さ
+CROWD_NUM = 8  # 敵機がこの数以上集まると，こうかとんを円状に囲む
+RING_RADIUS = 250  # 円状に囲むときの半径
 os.chdir(os.path.dirname(os.path.abspath(__file__)))
 
 
@@ -49,6 +51,31 @@ def calc_spawn_setting(score: int) -> tuple[int, int]:
     interval = max(40, 200 - (score // 20) * 10)  # 20点ごとに10フレーム短くなる（最短40フレーム）
     num = 1 + score // 100  # 100点ごとに1体ずつ増える
     return interval, num
+
+
+def set_enemy_targets(emys: pg.sprite.Group, bird: "Bird"):
+    """
+    各敵機の目標位置（停止位置）を決める
+    ・敵機が少ないとき：こうかとんから各敵機の間合い（keep_dist）だけ離れた位置
+    ・敵機がCROWD_NUM体以上のとき：こうかとんを中心とする半径RING_RADIUSの円周上に等間隔
+    引数1 emys：敵機のGroup
+    引数2 bird：こうかとん
+    """
+    bx, by = bird.rect.center
+    emy_lst = emys.sprites()
+    n = len(emy_lst)
+    if n >= CROWD_NUM:
+        # こうかとんから見た角度の順に並べ，その順番で円周上の位置を割り当てる（交差を防ぐ）
+        emy_lst.sort(key=lambda e: math.atan2(e.rect.centery-by, e.rect.centerx-bx))
+        base = math.atan2(emy_lst[0].rect.centery-by, emy_lst[0].rect.centerx-bx)
+        for i, emy in enumerate(emy_lst):
+            theta = base + 2*math.pi*i/n
+            emy.set_target(bx+RING_RADIUS*math.cos(theta), by+RING_RADIUS*math.sin(theta))
+    else:
+        for emy in emy_lst:
+            # こうかとんから敵機に向かう方向に，間合いの分だけ離れた位置
+            vx, vy = calc_orientation(bird.rect, emy.rect)
+            emy.set_target(bx+emy.keep_dist*vx, by+emy.keep_dist*vy)
 
 
 class Bird(pg.sprite.Sprite):
@@ -123,11 +150,12 @@ class Bomb(pg.sprite.Sprite):
     """
     colors = [(255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 0), (255, 0, 255), (0, 255, 255)]
 
-    def __init__(self, emy: "Enemy", bird: Bird):
+    def __init__(self, emy: "Enemy", bird: Bird, angle0: float = 0):
         """
         爆弾円Surfaceを生成する
         引数1 emy：爆弾を投下する敵機
         引数2 bird：攻撃対象のこうかとん
+        引数3 angle0：こうかとんへの方向からずらす角度[度]（弾幕用，デフォルト0）
         """
         super().__init__()
         rad = random.randint(5, 20)  # 爆弾円の半径：5以上20以下の乱数（小さめ）
@@ -137,7 +165,10 @@ class Bomb(pg.sprite.Sprite):
         self.image.set_colorkey((0, 0, 0))
         self.rect = self.image.get_rect()
         # 爆弾を投下するemyから見た攻撃対象のbirdの方向を計算
-        self.vx, self.vy = calc_orientation(emy.rect, bird.rect)
+        vx, vy = calc_orientation(emy.rect, bird.rect)
+        rad0 = math.radians(angle0)  # 方向ベクトルをangle0だけ回転させる
+        self.vx = vx*math.cos(rad0) - vy*math.sin(rad0)
+        self.vy = vx*math.sin(rad0) + vy*math.cos(rad0)
         self.rect.center = emy.rect.center
         self.speed = 6
 
@@ -210,22 +241,22 @@ class Explosion(pg.sprite.Sprite):
 class Enemy(pg.sprite.Sprite):
     """
     敵機に関するクラス
-    画面の上下左右いずれかの端から出現し，画面内のランダムな停止位置まで移動する
+    画面の上下左右いずれかの端から出現し，こうかとんとある程度の距離（間合い）をとって停止する
+    停止中は，こうかとんに向けて扇状に爆弾をばらまく（弾幕攻撃）
     """
     imgs = [pg.image.load(f"fig/alien{i}.png") for i in range(1, 4)]
+    barrage_angles = [-20, 0, +20]  # 弾幕攻撃で爆弾をばらまく角度[度]
 
     def __init__(self):
         super().__init__()
         self.image = pg.transform.rotozoom(random.choice(__class__.imgs), 0, 0.4)  # 小さめ
         self.rect = self.image.get_rect()
         self.rect.center = __class__.random_edge_position()
-        # 画面内のランダムな停止位置
-        self.target = pg.Rect(0, 0, 1, 1)
-        self.target.center = random.randint(50, WIDTH-50), random.randint(50, HEIGHT-50)
-        self.vx, self.vy = calc_orientation(self.rect, self.target)
-        self.speed = 6
+        self.target = self.rect.center  # 目標位置（set_enemy_targets関数で毎フレーム更新）
+        self.keep_dist = random.randint(200, 300)  # こうかとんとの間合い
+        self.speed = 4
         self.state = "move"  # 移動状態or停止状態
-        self.interval = random.randint(50, 300)  # 爆弾投下インターバル
+        self.interval = random.randint(100, 200)  # 弾幕攻撃のインターバル
 
     @staticmethod
     def random_edge_position() -> tuple[int, int]:
@@ -242,18 +273,37 @@ class Enemy(pg.sprite.Sprite):
             return 0, random.randint(0, HEIGHT)
         return WIDTH, random.randint(0, HEIGHT)
 
+    def set_target(self, x: float, y: float):
+        """
+        目標位置を設定する（画面外にはみ出さないように画面内に収める）
+        引数1 x：目標位置の横座標
+        引数2 y：目標位置の縦座標
+        """
+        margin = 30
+        self.target = (min(max(int(x), margin), WIDTH-margin), min(max(int(y), margin), HEIGHT-margin))
+
+    def gen_barrage(self, bird: Bird) -> list[Bomb]:
+        """
+        こうかとんに向けて扇状にばらまく爆弾（弾幕）を生成する
+        引数 bird：攻撃対象のこうかとん
+        戻り値：Bombインスタンスのリスト
+        """
+        return [Bomb(self, bird, angle) for angle in __class__.barrage_angles]
+
     def update(self):
         """
-        敵機を速度ベクトルself.vx, self.vyに基づき停止位置まで移動させる
-        停止位置に到着したら，stateを停止状態に変更する
+        敵機を目標位置に向かって移動させる
+        目標位置に到着したらstateを停止状態に，離れたら移動状態にする
         """
-        if self.state == "move":
-            dist = math.hypot(self.target.centerx-self.rect.centerx, self.target.centery-self.rect.centery)
-            if dist <= self.speed:
-                self.rect.center = self.target.center
-                self.state = "stop"
-            else:
-                self.rect.move_ip(self.speed*self.vx, self.speed*self.vy)
+        dx, dy = self.target[0]-self.rect.centerx, self.target[1]-self.rect.centery
+        dist = math.hypot(dx, dy)
+        if dist <= self.speed:
+            self.rect.center = self.target
+            self.state = "stop"
+        else:
+            self.rect.move_ip(self.speed*dx/dist, self.speed*dy/dist)
+            if dist > self.speed*10:  # 目標位置から大きく離れたら移動状態に戻る
+                self.state = "move"
 
 
 class Score:
@@ -337,10 +387,11 @@ def main():
             for _ in range(num):
                 emys.add(Enemy())
 
+        set_enemy_targets(emys, bird)  # 敵機の目標位置（間合い or 包囲の円周上）を更新
         for emy in emys:
             if emy.state == "stop" and tmr%emy.interval == 0:
-                # 敵機が停止状態に入ったら，intervalに応じて爆弾投下
-                bombs.add(Bomb(emy, bird))
+                # 敵機が停止状態のとき，intervalに応じて弾幕攻撃
+                bombs.add(emy.gen_barrage(bird))
 
         for emy in pg.sprite.groupcollide(emys, beams, True, True).keys():  # ビームと衝突した敵機リスト
             exps.add(Explosion(emy, 100))  # 爆発エフェクト
