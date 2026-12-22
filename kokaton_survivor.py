@@ -257,6 +257,32 @@ class Explosion(pg.sprite.Sprite):
             self.kill()
 
 
+class RandomAttack(pg.sprite.Sprite):
+    """
+    敵をランダムに攻撃するエフェクト（落雷・レーザー）に関するクラス
+    """
+    def __init__(self, target: "Enemy", life: int = 15):
+        """
+        画面上端からターゲットの敵に向かって伸びる攻撃エフェクトを生成する
+        引数1 target：攻撃対象のEnemyインスタンス
+        引数2 life：表示時間（フレーム数）
+        """
+        super().__init__()
+        self.image = pg.Surface((WIDTH, HEIGHT))
+        self.image.set_colorkey((0, 0, 0))
+        tx, ty = target.rect.center
+        # 画面上部から敵の中心へ黄色の太いビームと白い芯を描画
+        pg.draw.line(self.image, (255, 255, 0), (tx, 0), (tx, ty), 12)
+        pg.draw.line(self.image, (255, 255, 255), (tx, 0), (tx, ty), 4)
+        pg.draw.circle(self.image, (255, 200, 0), (tx, ty), 25)
+        self.rect = self.image.get_rect()
+        self.life = life
+
+    def update(self):
+        self.life -= 1
+        if self.life < 0:
+            self.kill()
+
 class Enemy(pg.sprite.Sprite):
     """
     敵機に関するクラス
@@ -527,6 +553,7 @@ def main():
     beams = pg.sprite.Group()
     exps = pg.sprite.Group()
     emys = pg.sprite.Group()
+    rand_atks = pg.sprite.Group()
 
     tmr = 0
     spawn_timer = 0  # 次の敵機出現までの経過フレーム数
@@ -566,6 +593,12 @@ def main():
             if emy.state == "stop" and tmr%emy.interval == 0:
                 # 敵機が停止状態のとき，intervalに応じて弾幕攻撃
                 bombs.add(emy.gen_barrage(bird))
+        if tmr > 0 and tmr % 500 == 0 and len(emys) > 0:
+            target_emy = random.choice(emys.sprites())  
+            rand_atks.add(RandomAttack(target_emy))     
+            exps.add(Explosion(target_emy, 100))      
+            target_emy.kill()                           
+            score.value += 10                           
 
         for emy in pg.sprite.groupcollide(emys, beams, True, True).keys():  # ビームと衝突した敵機リスト
             exps.add(Explosion(emy, 100))  # 爆発エフェクト
@@ -596,6 +629,8 @@ def main():
         bombs.draw(screen)
         exps.update()
         exps.draw(screen)
+        rand_atks.update()       
+        rand_atks.draw(screen)   
         score.update(screen)
         life.update(screen)
         levelup.draw_status(screen, score.value)
