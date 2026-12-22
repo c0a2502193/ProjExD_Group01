@@ -113,7 +113,7 @@ class Bird(pg.sprite.Sprite):
         self.image = self.imgs[self.dire]
         self.rect = self.image.get_rect()
         self.rect.center = xy
-        self.speed = 10
+        self.speed = 6
 
     def change_img(self, num: int, screen: pg.Surface):
         """
@@ -253,8 +253,9 @@ class Enemy(pg.sprite.Sprite):
         self.rect = self.image.get_rect()
         self.rect.center = __class__.random_edge_position()
         self.target = self.rect.center  # 目標位置（set_enemy_targets関数で毎フレーム更新）
+        self.x, self.y = float(self.rect.centerx), float(self.rect.centery)  # 小数の移動量を蓄積するための正確な座標
         self.keep_dist = random.randint(200, 300)  # こうかとんとの間合い
-        self.speed = 4
+        self.speed = 2
         self.state = "move"  # 移動状態or停止状態
         self.interval = random.randint(100, 200)  # 弾幕攻撃のインターバル
 
@@ -295,15 +296,18 @@ class Enemy(pg.sprite.Sprite):
         敵機を目標位置に向かって移動させる
         目標位置に到着したらstateを停止状態に，離れたら移動状態にする
         """
-        dx, dy = self.target[0]-self.rect.centerx, self.target[1]-self.rect.centery
+        dx, dy = self.target[0]-self.x, self.target[1]-self.y
         dist = math.hypot(dx, dy)
         if dist <= self.speed:
-            self.rect.center = self.target
+            self.x, self.y = self.target
             self.state = "stop"
         else:
-            self.rect.move_ip(self.speed*dx/dist, self.speed*dy/dist)
-            if dist > self.speed*10:  # 目標位置から大きく離れたら移動状態に戻る
+            # Rectは整数しか扱えず遅い速度だと動けなくなるため，小数の座標で移動させる
+            self.x += self.speed*dx/dist
+            self.y += self.speed*dy/dist
+            if dist > 20:  # 目標位置から大きく離れたら移動状態に戻る
                 self.state = "move"
+        self.rect.center = round(self.x), round(self.y)
 
 
 class Score:
